@@ -44,11 +44,13 @@ m365 request --url "https://graph.microsoft.com/v1.0/me" --query "userPrincipalN
 ```
 If it does not return `"magnus.gille@outlook.com"`, tell the user to run `/m365-auth` (or `! m365 login --authType deviceCode --appId e713ead2-4455-4d86-86ec-bd4dcde333cd --tenant common`) and stop. Do not loop on auth errors.
 
-## Step 1: Route through a subagent
+## Step 1: Route through a subagent (conditional)
+
+Use a subagent when the window is large (many candidate threads) and the data route is allowed to reach the subagent's model provider; for a small window, run the same methodology inline. Full per-thread body verification is required either way. If the data route is not allowed to reach a subagent's provider, work inline: keep raw JSON in `/tmp` files and parse with `python3`, never in context. The methodology below applies to whoever runs it.
 
 **Before launching, compute today's date** with `date "+%Y-%m-%d (%A)"` and **inject it into the subagent prompt verbatim** (e.g. "Today is 2026-06-03 (Wednesday)"). The subagent has no reliable clock — if you don't tell it, it will guess relative deadlines and get them wrong.
 
-Email JSON is large (~10–15k tokens/page). Always run the fetch + analysis inside a `Task` subagent (`subagent_type: general-purpose`, `model: sonnet` — this is mechanical work, Sonnet is sufficient and conserves quota). Give it the methodology below verbatim. The subagent returns only the final structured report.
+Email JSON is large (~10–15k tokens/page). When using a subagent (see above), run the fetch + analysis inside a `Task` subagent (`subagent_type: general-purpose`, `model: sonnet` — this is mechanical work, Sonnet is sufficient and conserves quota). Give it the methodology below verbatim. The subagent returns only the final structured report.
 
 For a large window or many candidate threads, the subagent may itself fan out: one cheap pass to build the candidate list, then per-candidate full-body verification. Keep raw JSON in `/tmp` files parsed with `python3` — never in any context window.
 

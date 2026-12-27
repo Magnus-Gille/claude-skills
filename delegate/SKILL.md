@@ -20,7 +20,7 @@ If the task needs a worktree / git / file edits, use `/submit-task` instead — 
 
 ## Model check
 
-If the current model is Opus, ask the user to run `/model sonnet` first. This skill is prompt-shaping plus MCP calls — Sonnet is enough.
+This skill is prompt-shaping plus MCP calls, so a cheaper model is usually enough. Do not require a model switch: keep the current session model, and suggest `/model sonnet` only if the current model is Opus and the task is a short, routine one-shot. For larger or harder delegations keep the current model. The one-shot vs longer-work distinction and the data boundaries below still apply.
 
 ## Prerequisites
 
