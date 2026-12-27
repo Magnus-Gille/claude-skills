@@ -44,7 +44,9 @@ m365 request --url "https://graph.microsoft.com/v1.0/me" --query "userPrincipalN
 ```
 If it does not return `"magnus.gille@outlook.com"`, tell the user to run `/m365-auth` (or `! m365 login --authType deviceCode --appId e713ead2-4455-4d86-86ec-bd4dcde333cd --tenant common`) and stop. Do not loop on auth errors.
 
-## Step 1: Route through a subagent
+## Step 1: Route through a subagent (conditional)
+
+Use a subagent when the window is large (many candidate threads) and the data route is allowed to reach the subagent's model provider; for a small window, run the same methodology inline. Full per-thread body verification is required either way.
 
 **Before launching, compute today's date** with `date "+%Y-%m-%d (%A)"` and **inject it into the subagent prompt verbatim** (e.g. "Today is 2026-06-03 (Wednesday)"). The subagent has no reliable clock — if you don't tell it, it will guess relative deadlines and get them wrong.
 

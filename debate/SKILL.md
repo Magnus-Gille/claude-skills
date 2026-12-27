@@ -60,15 +60,16 @@ This is the **only** section that branches by backend. Steps 3 and 6 reference "
 
 **Correct syntax:**
 ```bash
-script -q /dev/null codex exec --sandbox workspace-write --skip-git-repo-check -m gpt-5.6-sol -c model_reasoning_effort='"high"' "<prompt>" 2>&1
+script -q /dev/null codex exec --sandbox read-only --skip-git-repo-check -c model_reasoning_effort='"high"' "<prompt>" 2>&1
 ```
 
 **Important rules:**
 - Wrap with `script -q /dev/null` to provide a pseudo-TTY (Codex auth fails without one when invoked from Claude Code)
 - **Do not pass `-c features.code_mode_host=false` on Codex CLI 0.157+** (observed 2026-09-25): with the feature disabled every tool call fails closed (`Code mode will fail closed; enable features.code_mode_host`), so the reviewer can read no files or Munin and writes no critique. The flag was a workaround on 0.144.x (2026-07-10), when the Homebrew cask shipped without the `codex-code-mode-host` binary and the default-on feature broke every tool call. If tool calls fail again, check `codex --version` and probe with a one-line file read before a debate round.
-- Use `codex exec --sandbox workspace-write` — NOT `codex -q`, and NOT the deprecated `--full-auto` (Codex 0.132+ warns and `--sandbox workspace-write` is the replacement). Add `--skip-git-repo-check` so it runs in non-git working dirs too (e.g. `~/mimir/mgc`); without it Codex refuses with "Not inside a trusted directory".
-- **Always pin the strongest model and effort** for debates: `-m gpt-5.6-sol -c model_reasoning_effort='"high"'`. `gpt-5.6-sol` is the current Codex-recommended frontier model; verify with `codex exec -m gpt-5.6-sol ...` before relying on it. If unavailable in the active account (e.g., API-key auth without ChatGPT sign-in), fall back to `-m gpt-5.5`, then `-m gpt-5.4`. Debates are high-stakes adversarial reviews — use the strongest available model at "High" effort, not the global `config.toml` default (which is tuned for everyday use). The `'"high"'` quoting is intentional: the outer single quotes protect from shell interpolation, the inner double quotes make the value a TOML string literal.
-- Do NOT use the `-o` flag to capture critique content. The `-o` flag writes Codex's final conversational summary, not the file it created. Instead, instruct Codex to write its output file directly (it has workspace-write access via `--sandbox workspace-write`).
+- Use `codex exec --sandbox read-only` — NOT `codex -q`, NOT the deprecated `--full-auto`, and never `workspace-write`, `danger-full-access` or automatic approvals: the reviewer only reads files and Munin, so it needs no write access (SKILLS-24). Add `--skip-git-repo-check` so it runs in non-git working dirs too (e.g. `~/mimir/mgc`); without it Codex refuses with "Not inside a trusted directory".
+- **Model and effort:** respect a model the user names (`-m <model>`); otherwise use the model already configured and permitted for the active account, and set `-c model_reasoning_effort='"high"'` since debates are high-stakes. Do not hard-code a model slug and do not silently fall back to another one: if the requested or configured model is rejected, report the backend as blocked. Record the actual runtime model from the CLI output (it goes in the `Context loaded` header), not the requested flag. The `'"high"'` quoting is intentional: the outer single quotes protect from shell interpolation, the inner double quotes make the value a TOML string literal.
+- **Capture the critique via stdout, not a written file.** The sandbox is read-only, so Codex cannot create `debate/<topic>-codex-critique.md`. Instruct it to print its complete critique as the final response, capture the Bash output, and have *Claude* write the file. (`-o` only holds the final summary message; do not rely on it for the critique.)
+- **Verify the boundary before the first round:** probe with a one-line file read, and confirm the effective config does not grant write access, network or unrelated MCP servers beyond Munin. If the review cannot run with these limits, report the backend as blocked rather than widening permissions.
 - Set `--timeout 300000` on the Bash tool call (Codex can take a few minutes; with `high` effort it may run longer — consider `--timeout 600000`)
 - Codex works in the repo's working directory and can read all project files
 
@@ -76,12 +77,12 @@ script -q /dev/null codex exec --sandbox workspace-write --skip-git-repo-check -
 
 **Correct syntax:**
 ```bash
-agy --print --dangerously-skip-permissions "<prompt>" 2>&1
+agy --print "<prompt>" 2>&1
 ```
 
 **Important rules:**
 - `agy --print` runs a single prompt non-interactively. No pseudo-TTY wrapper is needed (unlike Codex), but auth must already be established (see auth note below).
-- `--dangerously-skip-permissions` is **required** in headless mode — without it, agy blocks on a permission prompt the moment it tries to read a file, run a command, or call an MCP tool, and the run hangs until it times out. The debate prompt only asks agy to read project files and (optionally) call Munin, so the scope is bounded.
+- **Never pass `--dangerously-skip-permissions`** or any mode in which agy approves its own commands (SKILLS-24; owner decision 2026-12-26: agy is an approved reviewer only under these limits). Run it read-only and sandboxed, ideally on a throwaway worktree or copy, with no MCP servers other than Munin reads. If headless `--print` blocks on a permission prompt for file reads or Munin reads, pre-allow only those read tools in agy's own settings; if that is not possible, report the agy backend as blocked and let the user pick another reviewer. Do not work around the block by loosening permissions.
 - **Add `--add-dir <repo-root>`** if the debate files live outside agy's default workspace, so it can read the draft. From the repo root this is usually unnecessary.
 - **No per-prompt model flag exists.** agy uses the model set via the sticky interactive `/model` command, which persists across sessions. The out-of-box default is **Gemini 3.5 Flash** — the fast/cheap tier, *wrong* for adversarial review. Before relying on agy for debates, set a Pro-tier reasoning model once: run `agy` interactively, type `/model`, pick the strongest Gemini (e.g. a 3.x Pro), exit. **Verify the active model at the start of a debate** by checking the reviewer's `Context loaded` header or asking it; if it reports Flash, warn the user and recommend they switch via `/model` before continuing — a Flash-tier critique is materially weaker and should be flagged in the summary.
 - **Capture critique via stdout, not a written file.** agy on the Flash tier is chatty and unreliable at the "write your output to file X" instruction (it tends to narrate or run a handshake instead). The robust pattern is: instruct agy to print its **complete** critique to stdout as its final response, capture the Bash tool output, and have *Claude* write `debate/<topic>-agy-critique.md` from that output. (This is the same recovery path Codex uses in Step 4 when its file is missing — for agy, make it the default.)
@@ -209,7 +210,7 @@ Read the `## Debate Type` field from `debate/<topic>-claude-self-review.md` and 
 
 For **mixed-type debates**, include blocks for both primary and secondary types. Primary type block goes first.
 
-The **prompt body** below is backend-independent. Wrap it in the command for the selected `<reviewer>` from the **Reviewer CLI Invocation** section (codex: `script -q /dev/null codex exec --sandbox workspace-write --skip-git-repo-check -m gpt-5.6-sol ...`; agy: `agy --print --dangerously-skip-permissions ...`).
+The **prompt body** below is backend-independent. Wrap it in the command for the selected `<reviewer>` from the **Reviewer CLI Invocation** section (codex: `script -q /dev/null codex exec --sandbox read-only --skip-git-repo-check ...`; agy: `agy --print ...`).
 
 ```
 You are acting as a grounded but adversarial reviewer.
@@ -234,12 +235,11 @@ Universal:
 [Include the type-specific block(s) below that match the debate type]
 
 OUTPUT: Begin with a brief 'Context loaded' section listing which memory tools you called, the model you are running as, and any notable gaps or conflicts between the draft and the memory state. Then give the full critique in markdown.
-[codex only] Write your full critique to debate/<topic>-codex-critique.md.
-[agy only] Print your full, complete critique as your final response to stdout — do NOT attempt to write a file.
+Print your full, complete critique as your final response to stdout. You are read-only: do NOT attempt to write or modify any file, and do not run commands that change anything.
 ```
 
 **Output capture by backend:**
-- **codex** writes `debate/<topic>-codex-critique.md` directly (workspace-write via `--sandbox workspace-write`). Verify in Step 4.
+- **codex** prints the critique to stdout; *Claude* writes `debate/<topic>-codex-critique.md` from the captured output (read-only sandbox). Verify in Step 4.
 - **agy** prints the critique to stdout; *Claude* writes it to `debate/<topic>-agy-critique.md` from the captured Bash output. (agy on Flash is unreliable at file-writing — capturing stdout is the default, not a fallback.)
 
 **Namespace substitution:** Before running, replace `<namespace>` with the value inferred from `git remote get-url origin` per the **Munin Memory Access** section above. If no Munin namespace applies (new project, cross-cutting topic), remove the entire `LOAD PROJECT CONTEXT FROM MUNIN FIRST` paragraph and the memory mention in the `OUTPUT` line before invoking the reviewer.
@@ -265,7 +265,7 @@ OUTPUT: Begin with a brief 'Context loaded' section listing which memory tools y
 
 Ensure `debate/<topic>-<reviewer>-critique.md` exists and is complete.
 
-- **codex:** read the file Codex wrote. Failure modes: **file missing** (extract critique from the Bash tool output and write it yourself); **brief summary < 500 chars** (Codex wrote a conversational summary, not the full critique — pull the real content from the execution log).
+- **codex:** the critique came back on stdout (read-only sandbox). Write it to `debate/<topic>-codex-critique.md` yourself. Failure modes: **empty or < 500 chars** (a conversational summary, not the full critique — re-run with a tighter prompt; treat a non-zero exit or tool-call failures as a blocked backend, not a clean review).
 - **agy:** the critique came back on stdout. Write the captured output to `debate/<topic>-agy-critique.md` yourself. Sanity-check it is the actual critique and not an auth-URL dump (stale token — see auth note) or a Munin handshake transcript (Flash wandered — re-run with a tighter prompt).
 - **File looks complete:** Proceed to Step 5.
 
@@ -290,7 +290,7 @@ Ask the reviewer to:
 - Flag any drift between Round 1 and Round 2 memory state (new decisions, status updates)
 - Give a final verdict on the single most important next step
 
-Output capture is the same as Step 3: **codex** writes `debate/<topic>-codex-rebuttal-1.md`; **agy** prints to stdout and Claude writes `debate/<topic>-agy-rebuttal-1.md`.
+Output capture is the same as Step 3: both backends print to stdout and Claude writes `debate/<topic>-<reviewer>-rebuttal-1.md`.
 
 ### Step 7: Additional rounds (if needed)
 

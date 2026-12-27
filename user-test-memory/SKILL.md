@@ -132,7 +132,7 @@ If a focus area was provided, add this to the briefing:
 
 ### Step 4: Launch All Three Agents in Parallel
 
-Spawn three Agent tool calls in a SINGLE message (parallel execution):
+Spawn the three Agent tool calls in parallel (a single message where the harness supports it; they are independent):
 
 1. **Opus** (`model: "opus"`) — the deep thinker. Will find subtle design issues.
 2. **Sonnet** (`model: "sonnet"`) — the practical middle. Represents the typical AI user.
@@ -217,8 +217,8 @@ For a richer signal, run the test across Claude + Codex (OpenAI) + Antigravity (
 | Family | How | Constraint |
 |--------|-----|------------|
 | **Claude** opus/sonnet/haiku | Native subagents (Workflow `agent()`) | Full read+write |
-| **Codex** ×N | Wrapper agent shells out: `codex exec --skip-git-repo-check -s workspace-write -m <model> -c model_reasoning_effort=<effort> "$(cat brief-<id>.md)"` | Full read+write via munin bridge |
-| **Antigravity** `agy` ×3 | Wrapper agent shells out: `agy --print "$(cat /tmp/brief-<id>.txt)"` | **Read-only** — writes hit a permission prompt in headless mode; skip Phase 2 for agy runners |
+| **Codex** ×N | Wrapper agent shells out: `codex exec --skip-git-repo-check -s workspace-write -m <model> -c model_reasoning_effort=<effort> "$(cat brief-<id>.md)"` (cwd = scratch dir only) | Writes only if the bridge offers an isolated test principal; otherwise read-only (`-s read-only`) |
+| **Antigravity** `agy` ×3 | Wrapper agent shells out: `agy --print "$(cat /tmp/brief-<id>.txt)"` (never `--dangerously-skip-permissions`) | **Read-only** — writes hit a permission prompt in headless mode; skip Phase 2 for agy runners |
 
 **Model note (verified 2026-07-25, codex-cli 0.145.0):** ChatGPT-account Codex auth exposes only `gpt-5.6-sol` and `gpt-5.5`. Everything else — `gpt-5.6`, `gpt-5.6-codex`, `gpt-5.5-codex`, `gpt-5.6-pro`, `*-mini`, `gpt-5.x`, `o3` — returns `400 … not supported when using Codex with a ChatGPT account`. Always re-probe before a run: `codex exec --skip-git-repo-check -s read-only -m <slug> "Reply with only: PROBE_OK"`, and check the output is NOT echoed from the prompt.
 
@@ -226,7 +226,7 @@ For a richer signal, run the test across Claude + Codex (OpenAI) + Antigravity (
 
 **Codex runners must NOT run inside the repo under test.** `codex exec` auto-loads `AGENTS.md`/`CLAUDE.md` from the working directory, which hands the runner the full tool inventory, namespace grammar and conventions — invalidating the discoverability grade. Run from a neutral scratch directory and pass `-c project_doc_max_bytes=0`. (The global `~/.codex/AGENTS.md` still loads; that is acceptable, it carries handshake discipline but not the tool surface.)
 
-**Codex write access works headlessly** despite `approval_mode = "approve"` on the munin tools in `~/.codex/config.toml` — no `--dangerously-bypass-approvals-and-sandbox` needed. Use `-s workspace-write` with cwd = the scratch dir so runners can also write their report file; ask for the report both as a file and as the final message.
+**Least privilege (SKILLS-24):** never use `--dangerously-bypass-approvals-and-sandbox`. Munin write tests must not run as `principal: owner` against live Munin. Run write phases only against an isolated test instance or a dedicated test principal confined to `testing/*`, with synthetic data. If only the owner bridge exists, run the runner with `-s read-only`, skip Phase 2 and mark Writing grade as "N/A — no isolated write surface". Limit read tests to the agreed read surface. Where a runner needs to write its own report, use `-s workspace-write` with cwd = the scratch dir only; ask for the report both as a file and as the final message. Check tools and permissions (see De-risk below) before launching a runner.
 
 ### Namespace rules (critical)
 
@@ -251,7 +251,7 @@ When synthesising across families, weight **cross-family consensus** higher than
 
 ### Cleanup
 
-After the run, delete all `testing/*` sandbox namespaces. Codex and agy runners connect as `principal: owner`, so their writes land in prod munin — clean up even if you think they failed.
+After the run, delete all `testing/*` sandbox namespaces. If any runner connected as `principal: owner`, its writes landed in prod munin — clean up even if you think they failed. (With the least-privilege rule above this should only happen after an explicit owner decision.)
 
 **Cleanup is currently not fully possible** (verified 2026-07-25, munin-memory v0.6.1, filed as munin-memory#279): namespace-wide delete returns `namespace_delete_disabled` unless `MUNIN_ALLOW_NAMESPACE_DELETE=true` is set server-side, and single-entry delete needs `namespace` + `key`, so **log entries cannot be deleted at all**. Budget for this: a 5-runner run leaves ~16 namespaces and ~80 state entries behind. Either accept the residue, or ask Magnus to flip the flag before the run. Do delete anything a runner wrote *outside* its sandbox — one runner escaped `testing/*` to test `memory_update_status` and created a live `projects/<runner-id>/status`.
 
@@ -262,7 +262,7 @@ After the run, delete all `testing/*` sandbox namespaces. Codex and agy runners 
 ## Key Rules
 
 1. **Minimal briefing** — The whole point is testing discoverability. Don't teach the agents how to use the system.
-2. **Parallel launch** — All three agents MUST be launched in a single message for parallel execution.
+2. **Parallel launch** — Launch independent runners in parallel (in one message where the harness allows it); the harness's capacity and the independence of the runs decide the degree of parallelism. Each runner still gets scoped access and a verifiable report.
 3. **Test namespaces** — All writes go to `testing/*` to avoid polluting production data. Sanitise runner IDs — no dots or spaces in namespace names.
 4. **Read access is fine** — Agents can and should read real data to evaluate the system.
 5. **No coaching** — If an agent gets stuck, that's a finding, not a problem to solve.
