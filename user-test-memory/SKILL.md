@@ -217,7 +217,7 @@ For a richer signal, run the test across Claude + Codex (OpenAI) + Antigravity (
 | Family | How | Constraint |
 |--------|-----|------------|
 | **Claude** opus/sonnet/haiku | Native subagents (Workflow `agent()`) | Full read+write |
-| **Codex** ×N | Wrapper agent shells out: `codex exec --skip-git-repo-check -s workspace-write -m <model> -c model_reasoning_effort=<effort> "$(cat brief-<id>.md)"` (cwd = scratch dir only) | Writes only if the bridge offers an isolated test principal; otherwise read-only (`-s read-only`) |
+| **Codex** ×N | Wrapper agent shells out: `codex exec --skip-git-repo-check -s read-only -m <model> -c model_reasoning_effort=<effort> "$(cat brief-<id>.md)"` (cwd = scratch dir) | Read-only by default; writes only via an isolated test principal (then `-s workspace-write`, scratch cwd only) |
 | **Antigravity** `agy` ×3 | Wrapper agent shells out: `agy --print "$(cat /tmp/brief-<id>.txt)"` (never `--dangerously-skip-permissions`) | **Read-only** — writes hit a permission prompt in headless mode; skip Phase 2 for agy runners |
 
 **Model note (verified 2026-07-25, codex-cli 0.145.0):** ChatGPT-account Codex auth exposes only `gpt-5.6-sol` and `gpt-5.5`. Everything else — `gpt-5.6`, `gpt-5.6-codex`, `gpt-5.5-codex`, `gpt-5.6-pro`, `*-mini`, `gpt-5.x`, `o3` — returns `400 … not supported when using Codex with a ChatGPT account`. Always re-probe before a run: `codex exec --skip-git-repo-check -s read-only -m <slug> "Reply with only: PROBE_OK"`, and check the output is NOT echoed from the prompt.
@@ -226,7 +226,7 @@ For a richer signal, run the test across Claude + Codex (OpenAI) + Antigravity (
 
 **Codex runners must NOT run inside the repo under test.** `codex exec` auto-loads `AGENTS.md`/`CLAUDE.md` from the working directory, which hands the runner the full tool inventory, namespace grammar and conventions — invalidating the discoverability grade. Run from a neutral scratch directory and pass `-c project_doc_max_bytes=0`. (The global `~/.codex/AGENTS.md` still loads; that is acceptable, it carries handshake discipline but not the tool surface.)
 
-**Least privilege (SKILLS-24):** never use `--dangerously-bypass-approvals-and-sandbox`. Munin write tests must not run as `principal: owner` against live Munin. Run write phases only against an isolated test instance or a dedicated test principal confined to `testing/*`, with synthetic data. If only the owner bridge exists, run the runner with `-s read-only`, skip Phase 2 and mark Writing grade as "N/A — no isolated write surface". Limit read tests to the agreed read surface. Where a runner needs to write its own report, use `-s workspace-write` with cwd = the scratch dir only; ask for the report both as a file and as the final message. Check tools and permissions (see De-risk below) before launching a runner.
+**Least privilege (SKILLS-24):** the Codex `-s` flag governs shell/file access only, **not MCP tool calls** — a runner on the owner bridge can still call `memory_write`. So for a read-only run also use the read-only briefing variant below (no `memory_write`, `memory_log`, `memory_update_status`, `memory_delete`), or a bridge/principal without write tools; if neither is possible, mark the runner blocked. Native Claude runners writing to `testing/*` count as an explicit owner-accepted exception only when the owner asked for the write phase. never use `--dangerously-bypass-approvals-and-sandbox`. Munin write tests must not run as `principal: owner` against live Munin. Run write phases only against an isolated test instance or a dedicated test principal confined to `testing/*`, with synthetic data. If only the owner bridge exists, run the runner with `-s read-only`, skip Phase 2 and mark Writing grade as "N/A — no isolated write surface". Limit read tests to the agreed read surface. Where a runner needs to write its own report, use `-s workspace-write` with cwd = the scratch dir only; ask for the report both as a file and as the final message. Check tools and permissions (see De-risk below) before launching a runner.
 
 ### Namespace rules (critical)
 
@@ -242,7 +242,7 @@ For a richer signal, run the test across Claude + Codex (OpenAI) + Antigravity (
 
 Before launching 9 parallel runners, verify each family can actually call munin:
 1. Claude: no de-risk needed (native).
-2. Codex: `codex exec -m gpt-5.5 "Call memory_status with no args and paste the result."` — confirm it returns JSON, not a sandbox/network error.
+2. Codex: `codex exec --skip-git-repo-check -s read-only "Call memory_status with no args and paste the result."` (use the configured model; do not pin one) — confirm it returns JSON, not a sandbox/network error.
 3. agy: `agy --print "List the MCP tools available to you."` — confirm munin tools appear. Then `agy --print "Call memory_status (no args) and paste the raw result."` — confirm a live response.
 
 ### Synthesis weighting
@@ -251,7 +251,7 @@ When synthesising across families, weight **cross-family consensus** higher than
 
 ### Cleanup
 
-After the run, delete all `testing/*` sandbox namespaces. If any runner connected as `principal: owner`, its writes landed in prod munin — clean up even if you think they failed. (With the least-privilege rule above this should only happen after an explicit owner decision.)
+After the run, delete all `testing/*` sandbox namespaces. If any runner connected as `principal: owner`, its writes landed in prod munin — clean up even if you think they failed. (The least-privilege rule above avoids this unless the owner explicitly asked for the write phase.)
 
 **Cleanup is currently not fully possible** (verified 2026-07-25, munin-memory v0.6.1, filed as munin-memory#279): namespace-wide delete returns `namespace_delete_disabled` unless `MUNIN_ALLOW_NAMESPACE_DELETE=true` is set server-side, and single-entry delete needs `namespace` + `key`, so **log entries cannot be deleted at all**. Budget for this: a 5-runner run leaves ~16 namespaces and ~80 state entries behind. Either accept the residue, or ask Magnus to flip the flag before the run. Do delete anything a runner wrote *outside* its sandbox — one runner escaped `testing/*` to test `memory_update_status` and created a live `projects/<runner-id>/status`.
 
